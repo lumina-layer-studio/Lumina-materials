@@ -3,13 +3,18 @@ from __future__ import annotations
 import argparse
 from datetime import datetime,timezone
 import hashlib
+from http.client import IncompleteRead
 import json
 from pathlib import Path
+import sys
+import time
+from urllib.error import URLError
 from urllib.parse import urlencode,urljoin,urlsplit
 from urllib.request import HTTPRedirectHandler,Request,build_opener
 
 MAX_DOCUMENT=8*1024*1024
 MAX_PACKAGE=32*1024*1024
+READ_ATTEMPTS = 3
 
 
 def encoded(value):
@@ -40,11 +45,30 @@ class Reader:
             raise ValueError('Public package changed origin')
         return value
 
-    def bytes(self,path,maximum):
-        with self.opener.open(Request(self.url(path),headers={'Accept-Encoding':'identity'}),timeout=45) as response:
-            value=response.read(maximum+1)
-        if len(value)>maximum:raise ValueError('Public resource exceeds the download limit')
-        return value
+    def bytes(self, path, maximum):
+        url = self.url(path)
+        for attempt in range(1, READ_ATTEMPTS + 1):
+            try:
+                request = Request(url, headers={"Accept-Encoding": "identity"})
+                with self.opener.open(request, timeout=45) as response:
+                    # A bounded HTTPResponse.read() may return early on a truncated body.
+                    expected = response.length
+                    if expected is not None and expected > maximum:
+                        raise ValueError("Public resource exceeds the download limit")
+                    value = response.read(maximum + 1)
+                if len(value) > maximum:
+                    raise ValueError("Public resource exceeds the download limit")
+                if expected is not None and len(value) < expected:
+                    raise IncompleteRead(value, expected - len(value))
+                return value
+            except (URLError, ConnectionError, TimeoutError, IncompleteRead) as error:
+                cause = error.reason if isinstance(error, URLError) else error
+                if attempt == READ_ATTEMPTS or not isinstance(cause, (ConnectionError, TimeoutError, IncompleteRead)):
+                    raise
+                delay = 2 ** (attempt - 1)
+                print(f"Public registry read interrupted ({type(cause).__name__}). Retrying in {delay}s.",
+                      file=sys.stderr)
+                time.sleep(delay)
 
     def json(self,path,params=()):
         return json.loads(self.bytes(path+('?' + urlencode(params) if params else ''),MAX_DOCUMENT))

@@ -1,9 +1,13 @@
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
 import json
 from pathlib import Path
 import tempfile
+from threading import Thread
 import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 path=Path(__file__).resolve().parents[1]/'scripts/fetch_public_snapshot.py'
 if not path.is_file():path=Path(__file__).with_name('fetch_public_snapshot.py')
@@ -52,6 +56,52 @@ class PublicFetchTests(unittest.TestCase):
     def test_public_downloads_cannot_change_origin(self):
         reader=module.Reader('https://registry.example/api/material-registry/v1')
         with self.assertRaises(ValueError):reader.url('https://other.example/package.zip')
+
+    def test_reader_restarts_a_truncated_response_from_the_beginning(self):
+        requests = []
+        package = b"complete calibration package"
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append((self.path, self.headers.get("Range")))
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(package)))
+                self.end_headers()
+                self.wfile.write(package[:5] if len(requests) == 1 else package)
+
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+            worker.start()
+            try:
+                reader = module.Reader(f"http://127.0.0.1:{server.server_port}/")
+                with patch("time.sleep"):
+                    self.assertEqual(reader.bytes("package.zip", 1024), package)
+            finally:
+                server.shutdown()
+                worker.join()
+        self.assertEqual(requests, [("/package.zip", None)] * 2)
+
+    def test_reader_limits_retries_on_a_connection_reset(self):
+        reader = module.Reader("https://registry.example/")
+        reset = URLError(ConnectionResetError("connection reset by peer"))
+        with patch.object(reader.opener, "open", side_effect=reset) as fetch, patch("time.sleep") as sleep:
+            with self.assertRaises(URLError):
+                reader.bytes("materials/catalog", 1024)
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_reader_propagates_an_http_denial_immediately(self):
+        reader = module.Reader("https://registry.example/")
+        denied = HTTPError(reader.base, 403, "Forbidden", {}, None)
+        self.addCleanup(denied.close)
+        with patch.object(reader.opener, "open", side_effect=denied) as fetch, patch("time.sleep") as sleep:
+            with self.assertRaises(HTTPError):
+                reader.bytes("materials/catalog", 1024)
+        fetch.assert_called_once()
+        sleep.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()
