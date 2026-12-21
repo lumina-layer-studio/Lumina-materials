@@ -87,7 +87,7 @@ def collect(reader,output,cache,license_file):
         while total is None or len(rows)<total:
             page=reader.json(kind+'/catalog',[('channel','official'),('channel','community'),('limit','500'),('offset',str(len(rows)))])
             expected=page['total_count']
-            if type(expected)is not int or not 0<=expected<=10000 or total is not None and total!=expected:
+            if type(expected)is not int or expected<0 or total is not None and total!=expected:
                 raise ValueError('The public catalog changed during pagination')
             total=expected
             batch=page[key]

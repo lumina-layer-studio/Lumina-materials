@@ -4,7 +4,7 @@
 
 Public filament calibration profiles and LUT presets for [Lumina Studio](https://github.com/lumina-layer-studio/Lumina-Layers).
 
-`public/v1/` is the active download catalog used by Lumina Studio to preview and download filament profiles or fixed-board LUTs on demand, without a GitHub account. Once imported into your local material library, profiles and LUTs work offline.
+The active public catalog is published via GitHub Pages at `https://lumina-layer-studio.github.io/Lumina-materials/public/v1/` (keeping the legacy `public/v1/` snapshot on `master` for older clients). Lumina Studio previews and downloads filament profiles or fixed-board LUTs on demand without a GitHub account, and imported items work offline.
 
 For calibration board printing and photography guides, see the [Lumina Studio Wiki](https://wiki.luminastudio.com.cn/).
 
