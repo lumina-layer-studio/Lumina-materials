@@ -2,8 +2,16 @@ name: Sync approved public resources
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 * * * *'
+    - cron: '17 */6 * * *'
+  pull_request:
+    paths:
+      - 'scripts/**'
+      - 'tests/**'
+      - 'packages/**'
+      - 'lut-packages/**'
+      - '.github/workflows/sync-public-catalog.yml'
   push:
+    branches: [master]
     paths: ['scripts/fetch_public_snapshot.py', 'tests/test_fetch_public_snapshot.py', '.github/workflows/sync-public-catalog.yml']
 permissions:
   contents: read
@@ -11,38 +19,67 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m unittest discover -s tests -p test_fetch_public_snapshot.py
+      - run: |
+          python -m unittest discover -s tests -p test_fetch_public_snapshot.py
+          python scripts/validate_packages.py --packages packages
+          python scripts/validate_lut_packages.py --packages lut-packages
   publish:
     needs: validate
     if: >-
       github.ref == 'refs/heads/master' &&
       (github.event_name == 'workflow_dispatch' || vars.PUBLIC_CATALOG_SYNC == 'enabled')
     concurrency:
-      group: public-catalog-sync
+      group: pages
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@v6
         with:
           ref: master
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/configure-pages@v5
+      - name: Restore previous verified package cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/public-cache
+          key: public-v1-cache-${{ github.run_id }}
+          restore-keys: |
+            public-v1-cache-
       - name: Prepare an anonymous verified snapshot
-        run: python scripts/fetch_public_snapshot.py --registry https://dan5.shmx.top/api/material-registry/v1 --cache public/v1 --output "$RUNNER_TEMP/public-snapshot"
-      - name: Publish only after every read and checksum succeeded
         run: |
-          rsync -a --delete "$RUNNER_TEMP/public-snapshot/" public/v1/
-          git add public/v1
-          if git diff --cached --quiet; then exit 0; fi
-          git config user.name 'Lumina public catalog'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'chore(data): sync approved public resources'
-          git push origin HEAD:master
+          CACHE_DIR="$RUNNER_TEMP/public-cache"
+          if [ ! -f "$CACHE_DIR/materials/catalog.json" ] && [ -d public/v1 ]; then
+            mkdir -p "$CACHE_DIR"
+            cp -a public/v1/. "$CACHE_DIR/"
+          fi
+          mkdir -p "$RUNNER_TEMP/pages-site/public"
+          python scripts/fetch_public_snapshot.py \
+            --registry https://dan5.shmx.top/api/material-registry/v1 \
+            --cache "$CACHE_DIR" \
+            --output "$RUNNER_TEMP/pages-site/public/v1"
+          touch "$RUNNER_TEMP/pages-site/.nojekyll"
+          cp DATA-LICENSE.md "$RUNNER_TEMP/pages-site/DATA-LICENSE.md"
+          rm -rf "$CACHE_DIR"
+          mkdir -p "$CACHE_DIR"
+          cp -a "$RUNNER_TEMP/pages-site/public/v1/." "$CACHE_DIR/"
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/pages-site
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

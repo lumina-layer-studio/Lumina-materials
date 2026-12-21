@@ -4,7 +4,7 @@
 
 [Lumina Studio](https://github.com/lumina-layer-studio/Lumina-Layers) 的公开耗材校准档案与 LUT 预设仓库。
 
-当前目录位于 `public/v1/`。在 Lumina Studio 材料库中可直接预览并按需下载耗材档案与固定色卡 LUT，无需登录 GitHub 账号；导入本机材料库后即可离线配色。
+当前公开目录通过 GitHub Pages 发布在 `https://lumina-layer-studio.github.io/Lumina-materials/public/v1/`（同时保留 `master` 分支上的旧版 `public/v1/` 快照以兼容老版本客户端）。在 Lumina Studio 材料库中可直接预览并按需下载耗材档案与固定色卡 LUT，无需登录 GitHub 账号；导入本机材料库后即可离线配色。
 
 固定色卡与梯度色卡的打印、拍照和取色步骤见 [Lumina Studio Wiki](https://wiki.luminastudio.com.cn/)。
 
